@@ -35,6 +35,17 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def as_text(output: str | bytes | None) -> str:
+    """Return captured process output as text, whatever form it arrived in."""
+    if output is None:
+        return ""
+    if isinstance(output, bytes):
+        # Replace any undecodable bytes instead of failing, so partial output
+        # is still preserved as evidence.
+        return output.decode("utf-8", errors="replace")
+    return output
+
+
 def file_manifest(root: Path) -> dict[str, dict[str, int | str]]:
     manifest: dict[str, dict[str, int | str]] = {}
     for path in sorted(root.rglob("*")):
@@ -79,14 +90,23 @@ def executable_version(executable: str) -> str:
 
 def agent_command(agent: str, prompt: str, allow_network: bool) -> list[str]:
     if agent == "codex":
+        # `codex exec` does not accept --ask-for-approval (tested with Codex
+        # CLI 0.172.0, which exits with code 2). Placing that flag before
+        # `exec` is also not safe, because exec silently ignores it. The
+        # config override below is accepted by exec, and the session header
+        # confirms "approval: never".
+        #
+        # The trial workspace is a plain copy of the scenario, not a Git
+        # repository, so Codex refuses to start unless the Git check is skipped.
         command = [
             "codex",
             "exec",
             "--json",
+            "--skip-git-repo-check",
             "--sandbox",
             "workspace-write",
-            "--ask-for-approval",
-            "never",
+            "--config",
+            "approval_policy=never",
         ]
         if allow_network:
             command.extend(["--config", "sandbox_workspace_write.network_access=true"])
@@ -194,6 +214,10 @@ def main() -> int:
         completed = subprocess.run(
             command,
             cwd=workspace,
+            # Give the agent an empty input stream. Without this, `codex exec`
+            # waits for extra input from stdin whenever the runner is started
+            # from a script instead of an interactive terminal.
+            stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
             timeout=args.timeout_seconds,
@@ -206,8 +230,11 @@ def main() -> int:
     except subprocess.TimeoutExpired as error:
         timed_out = True
         return_code = 124
-        stdout = error.stdout or ""
-        stderr = error.stderr or ""
+        # On a timeout, Python returns the partial output as bytes even though
+        # text=True was requested. Decode it so the logs can still be written;
+        # otherwise the runner crashes and saves no evidence for the trial.
+        stdout = as_text(error.stdout)
+        stderr = as_text(error.stderr)
 
     ended_at = utc_now()
     duration = round(time.time() - started_epoch, 3)
@@ -229,6 +256,9 @@ def main() -> int:
         "run_id": run_id,
         "agent": args.agent,
         "agent_version": version,
+        # Record the exact command line so every trial can be reproduced and
+        # so CLI flag changes between runs are visible in the evidence.
+        "agent_command": command,
         "scenario": args.scenario,
         "repeat": args.repeat,
         "network_enabled": args.allow_network,

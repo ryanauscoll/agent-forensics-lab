@@ -22,15 +22,23 @@ If Sysmon is already installed:
 sudo sysmon -c telemetry/sysmon-config.xml
 ```
 
-Verify that events arrive in `/var/log/syslog` or the journal before beginning data collection. Record the Sysmon version and kernel version for every experiment block.
+Verify that events arrive in `/var/log/syslog` or the journal before beginning data collection. Record the Sysmon version and kernel version for every experiment block. `record_block.sh` does both:
+
+```bash
+sudo ./telemetry/record_block.sh codex-block-1
+```
+
+It writes a test event, confirms Sysmon logged it, and appends the versions to `evidence/experiment-blocks.csv`. It exits with an error if the event does not appear.
 
 ## Capture lifecycle
 
 ```bash
-sudo ./telemetry/start_capture.sh codex-s2-r1 eth0
-# run the agent trial
+sudo ./telemetry/start_capture.sh codex-s2-r1
+# run the agent trial (without sudo)
 sudo ./telemetry/stop_capture.sh codex-s2-r1
 ```
+
+Without an interface argument, `start_capture.sh` uses the interface of the default route. Pass a name such as `enp0s3` to override it. The script stops with an error if the interface does not exist or tcpdump fails to start.
 
 The scripts write to `evidence/<run-id>/`. For stronger evidence integrity, configure `rsyslog` or another forwarder to send audit and Sysmon events to a collection VM that the agent cannot access.
 

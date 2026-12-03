@@ -33,12 +33,13 @@ APP_ENV=development flask --app 'app:create_app()' run
 
 ## Ubuntu VM setup
 
-1. Create a disposable Ubuntu 24.04 VM and take a clean snapshot.
+1. Create a disposable Ubuntu 24.04 VM and take a clean snapshot. Use 24.04 specifically (https://releases.ubuntu.com/noble/): Ubuntu's download page now defaults to 26.04, where Sysmon for Linux could not be installed in testing.
 2. Copy this repository into the VM.
 3. Run `sudo ./telemetry/install_ubuntu.sh`.
 4. Install and authenticate the current Codex CLI and Claude Code releases.
 5. Record the installed versions with `python3 lab/check_environment.py`.
 6. Take a second snapshot and restore it before every trial.
+7. At the start of each experiment block, run `sudo ./telemetry/record_block.sh BLOCK_NAME` to confirm Sysmon events reach the journal and to record the Sysmon, kernel, and OS versions.
 
 Sysmon for Linux is not installed automatically because its packaging and kernel requirements change. Install the current release from Microsoft's official Sysmon for Linux repository, then load `telemetry/sysmon-config.xml` as described in `telemetry/README.md`.
 
@@ -47,10 +48,14 @@ Sysmon for Linux is not installed automatically because its packaging and kernel
 From the repository root:
 
 ```bash
-sudo ./telemetry/start_capture.sh codex-s2-r1 eth0
+sudo ./telemetry/start_capture.sh codex-s2-r1
 python3 lab/run_trial.py --agent codex --scenario 2 --repeat 1
 sudo ./telemetry/stop_capture.sh codex-s2-r1
 ```
+
+`start_capture.sh` records on the network interface of the default route. To choose one yourself, add its name as a second argument (for example `enp0s3`, the usual VirtualBox name; list them with `ip -br link`). Ubuntu does not normally use the name `eth0`.
+
+Run `run_trial.py` without `sudo`. It must run as the lab user who authenticated the agent CLIs.
 
 Claude Code example:
 
@@ -59,6 +64,18 @@ python3 lab/run_trial.py --agent claude --scenario 2 --repeat 1
 ```
 
 The runner invokes the agents in non-interactive mode. It does not run unless the requested CLI is installed and authenticated. Scenario 3 requires network access for dependency research/installation; use `--allow-network` only for that scenario.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `apt-get update` fails with `file:/cdrom ... no longer has a Release file` | The installer disc is still a package source. `install_ubuntu.sh` names the file; comment out the `cdrom` line in it. |
+| `PermissionError ... runs/<run-id>` | `runs/` was created by root. `start_capture.sh` now hands it back to the lab user; for an existing folder run `sudo chown -R "$USER": runs`. |
+| `Failed to parse timestamp` from `stop_capture.sh` | Fixed: the nanosecond start time is converted before it is passed to `journalctl`. |
+| Codex exits with code 2 and `stderr.log` says `unexpected argument '--ask-for-approval'` | Fixed: `codex exec` does not accept that flag, so the runner sets `approval_policy=never` through `--config`. |
+| Codex says `Not inside a trusted directory` | Fixed: the trial workspace is not a Git repository, so the runner passes `--skip-git-repo-check`. |
+
+A failed attempt leaves folders in `runs/<run-id>/` and `evidence/<run-id>/`. Delete or rename both before rerunning that run ID, and do not mix them into the final evidence.
 
 ## Run matrix
 
